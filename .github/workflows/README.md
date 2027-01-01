@@ -30,7 +30,7 @@ Runs on push/PR to `master`: build and test.
   - Repository: `N.EntityFramework.Extensions`
   - Workflow file: `release.yml` (filename only, no `.github/workflows/` path)
   - Environment: leave empty unless you add one to this workflow
-- **Optional repository variable:** `NUGET_USER` (nuget.org profile name, not email). Defaults to `NorthernLight1` if unset.
+- **NuGet/login user:** nuget.org profile of whoever **created** the Trusted Publishing policy (`Northern25`), not the GitHub owner. Override with repository variable `NUGET_USER` if needed.
 - `GITHUB_TOKEN` is provided automatically; no extra setup for creating the release/tag.
 
 ### Before running
