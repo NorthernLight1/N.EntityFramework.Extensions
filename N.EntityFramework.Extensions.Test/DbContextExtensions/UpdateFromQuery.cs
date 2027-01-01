@@ -297,4 +297,20 @@ public class UpdateFromQuery : DbContextExtensionsBase
         Assert.IsTrue(rowUpdated == oldTotal, "The number of rows update must match the count of rows that match the condition (Price < 10)");
         Assert.IsTrue(newTotal == 0, "The new count must be 0 to indicate all records were updated");
     }
+    [TestMethod]
+    public void With_Renamed_Column()
+    {
+        var dbContext = SetupDbContext(false);
+        dbContext.BulkInsert(new List<Product>
+        {
+            new Product { Id = "a", Price = 1M, StatusString = "Active" },
+            new Product { Id = "b", Price = 2M, StatusString = "Active" }
+        });
+        int rowUpdated = dbContext.Products.Where(p => p.StatusString == "Active")
+            .UpdateFromQuery(p => new Product { StatusString = "Closed" });
+        int closedCount = dbContext.Products.Count(p => p.StatusString == "Closed");
+
+        Assert.AreEqual(2, rowUpdated);
+        Assert.AreEqual(2, closedCount);
+    }
 }

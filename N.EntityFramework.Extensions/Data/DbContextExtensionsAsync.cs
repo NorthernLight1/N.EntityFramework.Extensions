@@ -6,7 +6,6 @@ using System.Data.Entity;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using N.EntityFramework.Extensions.Common;
@@ -90,7 +89,7 @@ namespace N.EntityFramework.Extensions
                     string destinationTableName = string.Format("[{0}].[{1}]", tableMapping.Schema, tableMapping.TableName);
                     string[] keyColumnNames = options.JoinOnCondition != null ? CommonUtil<T>.GetColumns(options.JoinOnCondition, new[] { "s" })
                         : tableMapping.GetPrimaryKeyColumns().ToArray();
-                    IEnumerable<string> columnNames = CommonUtil.FilterColumns<T>(tableMapping.GetColumns(true, true), keyColumnNames, options.InputColumns, options.IgnoreColumns);
+                    IEnumerable<string> columnNames = CommonUtil.FilterColumns<T>(tableMapping.GetColumns(true, true), keyColumnNames, options.InputColumns, options.IgnoreColumns, tableMapping);
                     IEnumerable<string> columnsToFetch = CommonUtil.FormatColumns("t", columnNames);
 
                     if (keyColumnNames.Length == 0 && options.JoinOnCondition == null)
@@ -121,13 +120,17 @@ namespace N.EntityFramework.Extensions
         public async static Task FetchAsync<T>(this IQueryable<T> querable, Func<FetchResult<T>, Task> action, FetchOptions<T> options, CancellationToken cancellationToken = default) where T : class, new()
         {
             var dbContext = querable.GetDbContext();
+            var tableMapping = dbContext.GetTableMapping<T>();
 
             var sqlQuery = SqlBuilder.Parse(querable.GetSql(), querable.GetObjectQuery());
             if (options.InputColumns != null || options.IgnoreColumns != null)
             {
-                var tableMapping = dbContext.GetTableMapping<T>();
-                IEnumerable<string> columnNames = options.InputColumns != null ? options.InputColumns.GetObjectProperties() : tableMapping.GetColumns(true);
-                var ignoreColumnSet = options.IgnoreColumns?.GetObjectProperties() ?? Enumerable.Empty<string>();
+                IEnumerable<string> columnNames = options.InputColumns != null
+                    ? tableMapping.ToStoreColumnNames(options.InputColumns.GetObjectProperties())
+                    : tableMapping.GetColumns(true);
+                var ignoreColumnSet = options.IgnoreColumns != null
+                    ? tableMapping.ToStoreColumnNames(options.IgnoreColumns.GetObjectProperties())
+                    : Enumerable.Empty<string>();
                 IEnumerable<string> columnsToFetch = CommonUtil.FormatColumns(columnNames.Where(o => !ignoreColumnSet.Contains(o)));
                 sqlQuery.SelectColumns(columnsToFetch);
             }
@@ -138,12 +141,6 @@ namespace N.EntityFramework.Extensions
                 command.Parameters.AddRange(sqlQuery.Parameters);
                 using (var reader = await command.ExecuteReaderAsync(cancellationToken))
                 {
-                    List<PropertyInfo> propertySetters = new List<PropertyInfo>();
-                    var entityType = typeof(T);
-                    for (int i = 0; i < reader.FieldCount; i++)
-                    {
-                        propertySetters.Add(entityType.GetProperty(reader.GetName(i)));
-                    }
                     //Read data
                     int batch = 1;
                     int count = 0;
@@ -157,9 +154,7 @@ namespace N.EntityFramework.Extensions
                             var value = reader.GetValue(i);
                             if (value == DBNull.Value)
                                 value = null;
-                            var setter = propertySetters[i];
-                            if (setter != null)
-                                setter.SetValue(entity, value);
+                            tableMapping.SetColumnValue(entity, reader.GetName(i), value);
                         }
                         entities.Add(entity);
                         count++;
@@ -181,6 +176,7 @@ namespace N.EntityFramework.Extensions
         }
         private static async Task<List<T>> FetchInternalAsync<T>(this DbContext dbContext, string sqlText, CancellationToken cancellationToken = default, object[] parameters = null) where T : class, new()
         {
+            var tableMapping = dbContext.GetTableMapping<T>();
             using (var command = dbContext.Database.CreateCommand(Enums.ConnectionBehavior.New))
             using (command.Connection) // ConnectionBehavior.New returns a cloned connection we own and must dispose
             {
@@ -190,13 +186,7 @@ namespace N.EntityFramework.Extensions
 
                 using (var reader = await command.ExecuteReaderAsync(cancellationToken))
                 {
-                    List<PropertyInfo> propertySetters = new List<PropertyInfo>();
                     var entities = new List<T>();
-                    var entityType = typeof(T);
-                    for (int i = 0; i < reader.FieldCount; i++)
-                    {
-                        propertySetters.Add(entityType.GetProperty(reader.GetName(i)));
-                    }
                     while (await reader.ReadAsync(cancellationToken))
                     {
                         var entity = new T();
@@ -205,9 +195,7 @@ namespace N.EntityFramework.Extensions
                             var value = reader.GetValue(i);
                             if (value == DBNull.Value)
                                 value = null;
-                            var setter = propertySetters[i];
-                            if (setter != null)
-                                setter.SetValue(entity, value);
+                            tableMapping.SetColumnValue(entity, reader.GetName(i), value);
                         }
                         entities.Add(entity);
                     }
@@ -242,8 +230,8 @@ namespace N.EntityFramework.Extensions
                     string destinationTableName = string.Format("[{0}].[{1}]", tableMapping.Schema, tableMapping.TableName);
 
                     string[] primaryKeyColumnNames = tableMapping.GetPrimaryKeyColumns().ToArray();
-                    IEnumerable<string> columnNames = CommonUtil.FilterColumns(tableMapping.GetColumns(options.KeepIdentity), primaryKeyColumnNames, options.InputColumns, options.IgnoreColumns);
-                    IEnumerable<string> autoGeneratedColumnNames = options.AutoMapOutput ? tableMapping.GetAutoGeneratedColumns() : new string[] { };
+                    IEnumerable<string> columnNames = CommonUtil.FilterColumns(tableMapping.GetColumns(options.KeepIdentity), primaryKeyColumnNames, options.InputColumns, options.IgnoreColumns, tableMapping);
+                    var autoGeneratedColumnNames = (options.AutoMapOutput ? tableMapping.GetAutoGeneratedColumns() : Enumerable.Empty<string>()).ToList();
                     IEnumerable<string> columnsToInsert = CommonUtil.FormatColumns(columnNames);
                     if (options.InsertIfNotExists)
                     {
@@ -253,8 +241,7 @@ namespace N.EntityFramework.Extensions
                     context.Database.CloneTable(destinationTableName, stagingTableName, columnNames, Common.Constants.InternalId_ColumnName);
                     var bulkInsertResult = await BulkInsertAsync(entities, options, tableMapping, dbConnection, transaction, stagingTableName, columnNames, SqlClientUtil.GetSqlBulkCopyOptionsKeepIdentity(dbConnection), true, true, cancellationToken);
 
-                    List<PropertyInfo> propertySetters = new List<PropertyInfo>();
-                    var outputColumns = SqlUtil.BuildAutoMapOutputColumns(tableMapping, autoGeneratedColumnNames, propertySetters, false);
+                    var outputColumns = SqlUtil.BuildAutoMapOutputColumns(tableMapping, autoGeneratedColumnNames, false);
                     bool useOutput = options.AutoMapOutput && autoGeneratedColumnNames.Any();
                     string insertSqlText = string.Format("MERGE {0} t USING {1} s ON {2} WHEN NOT MATCHED THEN INSERT ({3}) VALUES ({3})",
                         destinationTableName,
@@ -265,11 +252,22 @@ namespace N.EntityFramework.Extensions
                         ? SqlUtil.WrapMergeWithOutputInto(insertSqlText, outputColumns)
                         : insertSqlText + ";";
 
-                    if (options.KeepIdentity && tableMapping.HasIdentity)
-                        SqlUtil.ToggleIdentityInsert(true, destinationTableName, dbConnection, transaction);
-                    var bulkQueryResult = await context.BulkQueryAsync(insertSqlText, dbConnection, transaction, options, cancellationToken);
-                    if (options.KeepIdentity && tableMapping.HasIdentity)
-                        SqlUtil.ToggleIdentityInsert(false, destinationTableName, dbConnection, transaction);
+                    bool identityInsertOn = false;
+                    BulkQueryResult bulkQueryResult;
+                    try
+                    {
+                        if (options.KeepIdentity && tableMapping.HasIdentity)
+                        {
+                            SqlUtil.ToggleIdentityInsert(true, destinationTableName, dbConnection, transaction);
+                            identityInsertOn = true;
+                        }
+                        bulkQueryResult = await context.BulkQueryAsync(insertSqlText, dbConnection, transaction, options, cancellationToken);
+                    }
+                    finally
+                    {
+                        if (identityInsertOn)
+                            SqlUtil.ToggleIdentityInsert(false, destinationTableName, dbConnection, transaction);
+                    }
                     rowsAffected = SqlUtil.GetRowsAffected(bulkQueryResult.RowsAffected, bulkQueryResult.Results.Count());
 
                     if (options.AutoMapOutput)
@@ -278,11 +276,9 @@ namespace N.EntityFramework.Extensions
                         {
                             int entityId = (int)result[1];
                             var entity = bulkInsertResult.EntityMap[entityId];
-                            for (int i = 0; i < propertySetters.Count; i++)
+                            for (int i = 0; i < autoGeneratedColumnNames.Count; i++)
                             {
-                                var setter = propertySetters[i];
-                                if (setter != null)
-                                    setter.SetValue(entity, SqlUtil.GetDBValue(result[i + 2]));
+                                tableMapping.SetColumnValue(entity, autoGeneratedColumnNames[i], SqlUtil.GetDBValue(result[i + 2]));
                             }
                         }
                     }
@@ -304,35 +300,41 @@ namespace N.EntityFramework.Extensions
         {
             using (var dataReader = new EntityDataReader<T>(tableMapping, entities, inputColumns, useInteralId))
             {
-                var sqlBulkCopy = SqlClientUtil.CreateSqlBulkCopy(dbConnection, transaction, tableName, bulkCopyOptions, options.BatchSize, options.CommandTimeout);
-
-                if (options.CommandTimeout.HasValue)
+                dynamic sqlBulkCopy = SqlClientUtil.CreateSqlBulkCopy(dbConnection, transaction, tableName, bulkCopyOptions, options.BatchSize, options.CommandTimeout);
+                try
                 {
-                    sqlBulkCopy.BulkCopyTimeout = options.CommandTimeout.Value;
-                }
-                foreach (var column in dataReader.TableMapping.Columns)
-                {
-                    if (inputColumns == null || (inputColumns != null && inputColumns.Contains(column.Column.Name)))
-                        sqlBulkCopy.ColumnMappings.Add(column.Column.Name, column.Column.Name);
-                }
-                if (includeConditionColumns)
-                {
-                    foreach (var condition in dataReader.TableMapping.Conditions)
+                    if (options.CommandTimeout.HasValue)
                     {
-                        sqlBulkCopy.ColumnMappings.Add(condition.Column.Name, condition.Column.Name);
+                        sqlBulkCopy.BulkCopyTimeout = options.CommandTimeout.Value;
                     }
-                }
-                if (useInteralId)
-                {
-                    sqlBulkCopy.ColumnMappings.Add(Constants.InternalId_ColumnName, Constants.InternalId_ColumnName);
-                }
-                await sqlBulkCopy.WriteToServerAsync(dataReader, cancellationToken);
+                    foreach (var column in dataReader.TableMapping.Columns)
+                    {
+                        if (inputColumns == null || (inputColumns != null && inputColumns.Contains(column.Column.Name)))
+                            sqlBulkCopy.ColumnMappings.Add(column.Column.Name, column.Column.Name);
+                    }
+                    if (includeConditionColumns)
+                    {
+                        foreach (var condition in dataReader.TableMapping.Conditions)
+                        {
+                            sqlBulkCopy.ColumnMappings.Add(condition.Column.Name, condition.Column.Name);
+                        }
+                    }
+                    if (useInteralId)
+                    {
+                        sqlBulkCopy.ColumnMappings.Add(Constants.InternalId_ColumnName, Constants.InternalId_ColumnName);
+                    }
+                    await sqlBulkCopy.WriteToServerAsync(dataReader, cancellationToken);
 
-                return new BulkInsertResult<T>
+                    return new BulkInsertResult<T>
+                    {
+                        RowsAffected = Convert.ToInt32(GetPrivateFieldValue(sqlBulkCopy, "_rowsCopied")),
+                        EntityMap = dataReader.EntityMap
+                    };
+                }
+                finally
                 {
-                    RowsAffected = Convert.ToInt32(GetPrivateFieldValue(sqlBulkCopy, "_rowsCopied")),
-                    EntityMap = dataReader.EntityMap
-                };
+                    (sqlBulkCopy as IDisposable)?.Dispose();
+                }
             }
         }
         private static object GetPrivateFieldValue(object obj, string fieldName)
@@ -364,34 +366,51 @@ namespace N.EntityFramework.Extensions
         {
             int rowsAffected = 0;
             var entries = dbContext.GetEntriesToSave();
-
-            foreach (var saveEntryGroup in entries.GroupBy(o => new { EntityType = o.Entity.GetType(), o.State }))
+            bool ownsTransaction = dbContext.Database.CurrentTransaction == null;
+            var transaction = ownsTransaction ? dbContext.Database.BeginTransaction() : dbContext.Database.CurrentTransaction;
+            try
             {
-                var key = saveEntryGroup.Key;
-                var entities = saveEntryGroup.AsEnumerable().Select(o => o.Entity);
-                if (key.State == EntityState.Added)
+                foreach (var saveEntryGroup in entries.GroupBy(o => new { EntityType = o.Entity.GetType(), o.State }))
                 {
-                    rowsAffected += await dbContext.BulkInsertAsync(entities, o => { o.ClrType = key.EntityType; o.AutoMapOutput = autoMapOutput; }, cancellationToken);
+                    var key = saveEntryGroup.Key;
+                    var entities = saveEntryGroup.AsEnumerable().Select(o => o.Entity);
+                    if (key.State == EntityState.Added)
+                    {
+                        rowsAffected += await dbContext.BulkInsertAsync(entities, o => { o.ClrType = key.EntityType; o.AutoMapOutput = autoMapOutput; }, cancellationToken);
+                    }
+                    else if (key.State == EntityState.Modified)
+                    {
+                        rowsAffected += await dbContext.BulkUpdateAsync(entities, o => { o.ClrType = key.EntityType; }, cancellationToken);
+                    }
+                    else if (key.State == EntityState.Deleted)
+                    {
+                        rowsAffected += await dbContext.BulkDeleteAsync(entities, o => { o.ClrType = key.EntityType; }, cancellationToken);
+                    }
                 }
-                else if (key.State == EntityState.Modified)
-                {
-                    rowsAffected += await dbContext.BulkUpdateAsync(entities, o => { o.ClrType = key.EntityType; }, cancellationToken);
-                }
-                else if (key.State == EntityState.Deleted)
-                {
-                    rowsAffected += await dbContext.BulkDeleteAsync(entities, o => { o.ClrType = key.EntityType; }, cancellationToken);
-                }
-            }
 
-            if (acceptAllChangesOnSuccess)
+                if (acceptAllChangesOnSuccess)
+                {
+                    foreach (var entry in entries)
+                    {
+                        entry.State = EntityState.Unchanged;
+                    }
+                }
+
+                if (ownsTransaction)
+                    transaction.Commit();
+                return rowsAffected;
+            }
+            catch
             {
-                foreach (var entry in entries)
-                {
-                    entry.State = EntityState.Unchanged;
-                }
+                if (ownsTransaction)
+                    transaction.Rollback();
+                throw;
             }
-
-            return rowsAffected;
+            finally
+            {
+                if (ownsTransaction)
+                    transaction.Dispose();
+            }
         }
         public async static Task<BulkSyncResult<T>> BulkSyncAsync<T>(this DbContext context, IEnumerable<T> entities, CancellationToken cancellationToken = default) where T : class
         {
@@ -433,10 +452,12 @@ namespace N.EntityFramework.Extensions
                     context.Database.CloneTable(destinationTableName, stagingTableName, null, Common.Constants.InternalId_ColumnName);
                     var bulkInsertResult = await BulkInsertAsync(entities, options, tableMapping, dbConnection, transaction, stagingTableName, null, SqlClientUtil.GetSqlBulkCopyOptionsKeepIdentity(dbConnection), true, true, cancellationToken);
 
-                    IEnumerable<string> columnsToInsert = CommonUtil.FormatColumns(columnNames.Where(o => !options.GetIgnoreColumnsOnInsert().Contains(o)));
-                    IEnumerable<string> columnstoUpdate = CommonUtil.FormatColumns(columnNames.Where(o => !options.GetIgnoreColumnsOnUpdate().Contains(o))).Select(o => string.Format("t.{0}=s.{0}", o));
-                    List<PropertyInfo> propertySetters = new List<PropertyInfo>();
-                    var outputColumns = SqlUtil.BuildAutoMapOutputColumns(tableMapping, autoGeneratedColumnNames, propertySetters, true);
+                    var ignoreOnInsert = tableMapping.ToStoreColumnNames(options.GetIgnoreColumnsOnInsert()).ToList();
+                    var ignoreOnUpdate = tableMapping.ToStoreColumnNames(options.GetIgnoreColumnsOnUpdate()).ToList();
+                    IEnumerable<string> columnsToInsert = CommonUtil.FormatColumns(columnNames.Where(o => !ignoreOnInsert.Contains(o)));
+                    IEnumerable<string> columnstoUpdate = CommonUtil.FormatColumns(columnNames.Where(o => !ignoreOnUpdate.Contains(o))).Select(o => string.Format("t.{0}=s.{0}", o));
+                    var autoGeneratedColumnNameList = autoGeneratedColumnNames.ToList();
+                    var outputColumns = SqlUtil.BuildAutoMapOutputColumns(tableMapping, autoGeneratedColumnNameList, true);
 
                     string mergeSqlText = string.Format("MERGE {0} t USING {1} s ON ({2}) WHEN NOT MATCHED BY TARGET THEN INSERT ({3}) VALUES ({3}) WHEN MATCHED THEN UPDATE SET {4}{5}",
                         destinationTableName, stagingTableName, CommonUtil<T>.GetJoinConditionSql(options.MergeOnCondition, primaryKeyColumnNames, "s", "t"),
@@ -464,11 +485,9 @@ namespace N.EntityFramework.Extensions
                                 {
                                     // Each auto-generated column contributes two output columns (inserted + deleted),
                                     // so step by 2 and read the "inserted" value at index 2 + (k * 2).
-                                    for (int k = 0; k < propertySetters.Count; k++)
+                                    for (int k = 0; k < autoGeneratedColumnNameList.Count; k++)
                                     {
-                                        var setter = propertySetters[k];
-                                        if (setter != null)
-                                            setter.SetValue(entity, SqlUtil.GetDBValue(result[2 + (k * 2)]));
+                                        tableMapping.SetColumnValue(entity, autoGeneratedColumnNameList[k], SqlUtil.GetDBValue(result[2 + (k * 2)]));
                                     }
                                 }
                             }
@@ -528,7 +547,7 @@ namespace N.EntityFramework.Extensions
                     string stagingTableName = CommonUtil.GetStagingTableName(tableMapping, options.UsePermanentTable, dbConnection);
                     string destinationTableName = string.Format("[{0}].[{1}]", tableMapping.Schema, tableMapping.TableName);
                     string[] primaryKeyColumnNames = tableMapping.GetPrimaryKeyColumns().ToArray();
-                    IEnumerable<string> columnNames = CommonUtil.FilterColumns(tableMapping.GetColumns(), primaryKeyColumnNames, options.InputColumns, options.IgnoreColumns);
+                    IEnumerable<string> columnNames = CommonUtil.FilterColumns(tableMapping.GetColumns(), primaryKeyColumnNames, options.InputColumns, options.IgnoreColumns, tableMapping);
 
                     if (primaryKeyColumnNames.Length == 0 && options.UpdateOnCondition == null)
                         throw new InvalidDataException("BulkUpdate requires that the entity have a primary key or the Options.UpdateOnCondition must be set.");
@@ -536,7 +555,9 @@ namespace N.EntityFramework.Extensions
                     context.Database.CloneTable(destinationTableName, stagingTableName);
                     await BulkInsertAsync(entities, options, tableMapping, dbConnection, transaction, stagingTableName, null, SqlClientUtil.GetSqlBulkCopyOptionsKeepIdentity(dbConnection), false, true, cancellationToken);
 
-                    var ignoreColumnSet = options.IgnoreColumns?.GetObjectProperties() ?? Enumerable.Empty<string>();
+                    var ignoreColumnSet = options.IgnoreColumns != null
+                        ? tableMapping.ToStoreColumnNames(options.IgnoreColumns.GetObjectProperties())
+                        : Enumerable.Empty<string>();
                     IEnumerable<string> columnstoUpdate = CommonUtil.FormatColumns(columnNames.Where(o => !ignoreColumnSet.Contains(o)));
 
                     string updateSetExpression = string.Join(",", columnstoUpdate.Select(o => string.Format("t.{0}=s.{0}", o)));
@@ -633,12 +654,25 @@ namespace N.EntityFramework.Extensions
                 {
                     var sqlQuery = SqlBuilder.Parse(querable.GetSql(), querable.GetObjectQuery());
                     tableName = CommonUtil.FormatTableName(tableName);
+                    var tableMapping = dbContext.GetTableMapping<T>();
                     if (SqlUtil.TableExists(tableName, dbConnection, dbTransaction))
                     {
-                        sqlQuery.ChangeToInsert(tableName, insertObjectExpression);
-                        SqlUtil.ToggleIdentityInsert(true, tableName, dbConnection, dbTransaction);
-                        rowAffected = await dbContext.Database.ExecuteSqlCommandAsync(sqlQuery.Sql, cancellationToken, sqlQuery.Parameters.ToArray());
-                        SqlUtil.ToggleIdentityInsert(false, tableName, dbConnection, dbTransaction);
+                        sqlQuery.ChangeToInsert(tableName, insertObjectExpression, tableMapping);
+                        bool identityInsertOn = false;
+                        try
+                        {
+                            if (SqlUtil.HasIdentityColumn(tableName, dbConnection, dbTransaction))
+                            {
+                                SqlUtil.ToggleIdentityInsert(true, tableName, dbConnection, dbTransaction);
+                                identityInsertOn = true;
+                            }
+                            rowAffected = await dbContext.Database.ExecuteSqlCommandAsync(sqlQuery.Sql, cancellationToken, sqlQuery.Parameters.ToArray());
+                        }
+                        finally
+                        {
+                            if (identityInsertOn)
+                                SqlUtil.ToggleIdentityInsert(false, tableName, dbConnection, dbTransaction);
+                        }
                     }
                     else
                     {
@@ -668,9 +702,10 @@ namespace N.EntityFramework.Extensions
                 try
                 {
                     var sqlQuery = SqlBuilder.Parse(querable.GetSql(), querable.GetObjectQuery());
+                    var tableMapping = dbContext.GetTableMapping<T>();
                     if (!sqlQuery.Clauses.Any(o => o.Name == "FROM" && o.InputText.EndsWith("[SingleRowTable1]")))
                     {
-                        sqlQuery.ChangeToUpdate(sqlQuery.GetTableAlias(), updateExpression);
+                        sqlQuery.ChangeToUpdate(sqlQuery.GetTableAlias(), updateExpression, tableMapping);
                         rowAffected = await dbContext.Database.ExecuteSqlCommandAsync(sqlQuery.Sql, cancellationToken, sqlQuery.Parameters.ToArray());
                     }
                     dbTransactionContext.Commit();

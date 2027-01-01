@@ -55,6 +55,22 @@ public class BulkFetch : DbContextExtensionsBase
         Assert.IsTrue(orders.Count() == fetchedOrders.Count(), "The number of orders must match the number of fetched orders");
         Assert.IsTrue(!foundNullExternalId, "Fetched orders should not contain any items where ExternalId is null.");
     }
+    [TestMethod]
+    public void With_Renamed_Column()
+    {
+        var dbContext = SetupDbContext(false);
+        var products = new System.Collections.Generic.List<Product>();
+        for (int i = 0; i < 50; i++)
+        {
+            products.Add(new Product { Id = "fetch-" + i, Price = 9.99M, StatusString = "Active" });
+        }
+        dbContext.BulkInsert(products);
+        var fetched = dbContext.Products.BulkFetch(products).ToList();
+
+        Assert.AreEqual(products.Count, fetched.Count);
+        Assert.IsTrue(fetched.All(p => p.StatusString == "Active"),
+            "BulkFetch must hydrate StatusString from the store column named Status");
+    }
     //[TestMethod]
     //public void With_Options_InputColumns()
     //{

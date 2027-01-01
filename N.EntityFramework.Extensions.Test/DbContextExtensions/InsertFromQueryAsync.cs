@@ -1,7 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using N.EntityFramework.Extensions.Test.Data;
 
 namespace N.EntityFramework.Extensions.Test.DbContextExtensions;
 
@@ -83,5 +85,24 @@ public class InsertFromQueryAsync : DbContextExtensionsBase
         Assert.IsTrue(newSourceTotal == oldSourceTotal, "The new count must match the old count since the transaction was rollbacked");
         Assert.IsTrue(tableExistsBefore, string.Format("Table {0} should exist before transaction rollback", tableName));
         Assert.IsFalse(tableExistsAfter, string.Format("Table {0} should not exist after transaction rollback", tableName));
+    }
+    [TestMethod]
+    public async Task With_Renamed_Column()
+    {
+        var dbContext = SetupDbContext(false);
+        string tableName = "ProductsStatusCopy";
+        await dbContext.BulkInsertAsync(new List<Product>
+        {
+            new Product { Id = "a", Price = 1M, StatusString = "Active" },
+            new Product { Id = "b", Price = 2M, StatusString = "Active" }
+        });
+        await dbContext.Products.Where(p => p.Id == "a").InsertFromQueryAsync(tableName, o => new { o.Id, o.Price, o.OutOfStock, o.StatusString });
+        int rowsInserted = await dbContext.Products.Where(p => p.Id == "b").InsertFromQueryAsync(tableName, o => new { o.Id, o.Price, o.OutOfStock, o.StatusString });
+        var copied = dbContext.Products.UsingTable(tableName).OrderBy(p => p.Id).ToList();
+
+        Assert.AreEqual(1, rowsInserted);
+        Assert.AreEqual(2, copied.Count);
+        Assert.IsTrue(copied.All(p => p.StatusString == "Active"),
+            "InsertFromQuery must map StatusString to the store column named Status");
     }
 }

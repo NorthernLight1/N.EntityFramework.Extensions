@@ -145,10 +145,10 @@ namespace N.EntityFramework.Extensions.Sql
                 sqlClause.InputText = sqlFromClause.InputText.Substring(aliasStartIndex, aliasLength);
             }
         }
-        public void ChangeToUpdate<T>(string tableName, Expression<Func<T, T>> updateExpression)
+        public void ChangeToUpdate<T>(string tableName, Expression<Func<T, T>> updateExpression, TableMapping tableMapping = null)
         {
             Validate();
-            string setSqlExpression = updateExpression.ToSqlUpdateSetExpression(tableName);
+            string setSqlExpression = updateExpression.ToSqlUpdateSetExpression(tableName, tableMapping);
             var sqlClause = Clauses.FirstOrDefault();
             if (sqlClause != null)
             {
@@ -157,11 +157,14 @@ namespace N.EntityFramework.Extensions.Sql
                 Clauses.Insert(1, new SqlClause { Name = "SET", InputText = setSqlExpression });
             }
         }
-        internal void ChangeToInsert<T>(string tableName, Expression<Func<T, object>> insertObjectExpression)
+        internal void ChangeToInsert<T>(string tableName, Expression<Func<T, object>> insertObjectExpression, TableMapping tableMapping = null)
         {
             Validate();
             var sqlSelectClause = Clauses.FirstOrDefault();
-            string columnsToInsert = string.Join(",", insertObjectExpression.GetObjectProperties());
+            var columnNames = insertObjectExpression.GetObjectProperties();
+            if (tableMapping != null)
+                columnNames = tableMapping.ToStoreColumnNames(columnNames).ToList();
+            string columnsToInsert = string.Join(",", columnNames);
             string insertValueExpression = string.Format("INTO {0} ({1})", tableName, columnsToInsert);
             Clauses.Insert(0, new SqlClause { Name = "INSERT", InputText = insertValueExpression });
             sqlSelectClause.InputText = columnsToInsert;

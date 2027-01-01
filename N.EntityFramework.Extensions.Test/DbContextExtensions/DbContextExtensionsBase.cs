@@ -38,6 +38,7 @@ public class DbContextExtensionsBase
         dbContext.Database.DropTable("OrdersUnderTen", true);
         dbContext.Database.DropTable("OrdersLast30Days", true);
         dbContext.Database.DropTable("top.ProductsUnderTen", true);
+        dbContext.Database.DropTable("ProductsStatusCopy", true);
         if (populateData)
         {
             if (mode == PopulateDataMode.Normal)

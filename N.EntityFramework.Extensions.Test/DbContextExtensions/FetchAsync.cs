@@ -1,7 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using N.EntityFramework.Extensions.Test.Data;
 
 namespace N.EntityFramework.Extensions.Test.DbContextExtensions;
 
@@ -156,5 +158,26 @@ public class FetchAsync : DbContextExtensionsBase
         Assert.IsTrue(expectedTotalCount > 0, "There must be orders in database that match this condition");
         Assert.IsTrue(expectedTotalCount == totalCount, "The total number of rows fetched must match the count of existing rows in database");
         Assert.IsTrue(expectedBatchCount == batchCount, "The total number of batches fetched must match what is expected");
+    }
+    [TestMethod]
+    public async Task With_Renamed_Column()
+    {
+        var dbContext = SetupDbContext(false);
+        var products = new List<Product>();
+        for (int i = 0; i < 50; i++)
+        {
+            products.Add(new Product { Id = "fetch-" + i, Price = 9.99M, StatusString = "Active" });
+        }
+        await dbContext.BulkInsertAsync(products);
+        int totalFetched = 0;
+        await dbContext.Products.Where(p => p.StatusString == "Active").FetchAsync(async result =>
+        {
+            totalFetched += result.Results.Count;
+            Assert.IsTrue(result.Results.All(p => p.StatusString == "Active"),
+                "Fetch must hydrate StatusString from the store column named Status");
+            await Task.FromResult(result);
+        }, options => { options.BatchSize = 25; });
+
+        Assert.AreEqual(products.Count, totalFetched);
     }
 }

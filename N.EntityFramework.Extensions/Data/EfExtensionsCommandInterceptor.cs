@@ -19,7 +19,7 @@ namespace N.EntityFramework.Extensions
 
         public void NonQueryExecuting(DbCommand command, DbCommandInterceptionContext<int> interceptionContext)
         {
-
+            ApplyCommands(command);
         }
 
         public void ReaderExecuted(DbCommand command, DbCommandInterceptionContext<DbDataReader> interceptionContext)
@@ -29,14 +29,7 @@ namespace N.EntityFramework.Extensions
 
         public void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> interceptionContext)
         {
-            foreach (var extensionCommand in extensionCommands)
-            {
-                if (extensionCommand.Value.Connection == command.Connection)
-                {
-                    if (extensionCommand.Value.Execute(command, interceptionContext))
-                        extensionCommands.TryRemove(extensionCommand.Key, out _);
-                }
-            }
+            ApplyCommands(command);
         }
 
         public void ScalarExecuted(DbCommand command, DbCommandInterceptionContext<object> interceptionContext)
@@ -46,12 +39,23 @@ namespace N.EntityFramework.Extensions
 
         public void ScalarExecuting(DbCommand command, DbCommandInterceptionContext<object> interceptionContext)
         {
-
+            ApplyCommands(command);
         }
 
         internal void AddCommand(Guid clientConnectionId, EfExtensionsCommand efExtensionsCommand)
         {
             extensionCommands.TryAdd(clientConnectionId, efExtensionsCommand);
+        }
+        private void ApplyCommands(DbCommand command)
+        {
+            foreach (var extensionCommand in extensionCommands)
+            {
+                if (extensionCommand.Value.Connection == command.Connection)
+                {
+                    if (extensionCommand.Value.Execute(command))
+                        extensionCommands.TryRemove(extensionCommand.Key, out _);
+                }
+            }
         }
     }
 }

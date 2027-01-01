@@ -252,4 +252,28 @@ public class BulkUpdateAsync : DbContextExtensionsBase
         Assert.IsTrue(updated.All(o => o.ShipFrom.City == "Atlanta" && o.ShipFrom.PostalCode == "30303"),
             "Unchanged complex type columns must keep their original values");
     }
+    [TestMethod]
+    public async Task With_Options_IgnoreColumns_Renamed_Column()
+    {
+        var dbContext = SetupDbContext(false);
+        var products = new List<Product>();
+        for (int i = 0; i < 50; i++)
+        {
+            products.Add(new Product { Id = "upd-" + i, Price = 1.57M, StatusString = "Active" });
+        }
+        await dbContext.BulkInsertAsync(products);
+        var saved = dbContext.Products.ToList();
+        foreach (var product in saved)
+        {
+            product.Price = 9.99M;
+            product.StatusString = "Closed";
+        }
+        int rowsUpdated = await dbContext.BulkUpdateAsync(saved, options => { options.IgnoreColumns = o => new { o.StatusString }; });
+        int stillActive = dbContext.Products.Count(o => o.Price == 9.99M && o.StatusString == "Active");
+        int closed = dbContext.Products.Count(o => o.StatusString == "Closed");
+
+        Assert.IsTrue(rowsUpdated == saved.Count, "The number of rows updated must match the count of entities");
+        Assert.AreEqual(saved.Count, stillActive, "Price must be updated while StatusString is ignored");
+        Assert.AreEqual(0, closed, "StatusString must be ignored even though the store column is named Status");
+    }
 }

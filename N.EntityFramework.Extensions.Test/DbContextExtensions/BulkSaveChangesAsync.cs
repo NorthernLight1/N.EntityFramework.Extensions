@@ -250,4 +250,27 @@ public class BulkSaveChangesAsync : DbContextExtensionsBase
         Assert.AreEqual("123 Main St, 1", saved.First().ShipFrom.AddressLine1);
         Assert.AreEqual("456 Oak St, 1", saved.First().ShipTo.AddressLine1);
     }
+    [TestMethod]
+    public async Task With_Failed_Group_Rolls_Back()
+    {
+        var dbContext = SetupDbContext(true);
+        int orderCountBefore = dbContext.Orders.Count();
+        dbContext.Orders.Add(new Order { Price = 77.77M });
+        dbContext.Products.Add(new Product { Id = "0", Price = 1M });
+
+        bool threw = false;
+        try
+        {
+            await dbContext.BulkSaveChangesAsync();
+        }
+        catch
+        {
+            threw = true;
+        }
+
+        int leakedOrders = dbContext.Orders.Count(o => o.Price == 77.77M);
+        Assert.IsTrue(threw, "Inserting a duplicate product Id must fail");
+        Assert.AreEqual(0, leakedOrders, "Orders inserted before the failing product group must roll back");
+        Assert.AreEqual(orderCountBefore, dbContext.Orders.Count());
+    }
 }

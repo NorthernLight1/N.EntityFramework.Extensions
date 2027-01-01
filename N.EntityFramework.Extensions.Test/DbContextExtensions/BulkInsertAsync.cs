@@ -475,4 +475,34 @@ public class BulkInsertAsync : DbContextExtensionsBase
         Assert.IsTrue(rowsInserted == expectedRowsInserted, "The number of rows inserted must match the count of order list");
         Assert.IsTrue(newTotal - oldTotal == expectedRowsInserted, "The new count minus the old count should match the number of rows inserted.");
     }
+    [TestMethod]
+    public async Task With_Options_IgnoreColumns_Renamed_Column()
+    {
+        var dbContext = SetupDbContext(false);
+        var products = new List<Product>();
+        for (int i = 0; i < 50; i++)
+        {
+            products.Add(new Product { Id = "ignore-" + i, Price = 1.57M, StatusString = "Active" });
+        }
+        int rowsInserted = await dbContext.BulkInsertAsync(products, options => { options.IgnoreColumns = o => new { o.StatusString }; });
+        int withStatus = dbContext.Products.Count(o => o.StatusString == "Active");
+
+        Assert.IsTrue(rowsInserted == products.Count, "The number of rows inserted must match the count of product list");
+        Assert.IsTrue(withStatus == 0, "StatusString must be ignored even though the store column is named Status");
+    }
+    [TestMethod]
+    public async Task With_Options_InputColumns_Renamed_Column()
+    {
+        var dbContext = SetupDbContext(false);
+        var products = new List<Product>();
+        for (int i = 0; i < 50; i++)
+        {
+            products.Add(new Product { Id = "input-" + i, Price = 1.57M, OutOfStock = true, StatusString = "Active" });
+        }
+        int rowsInserted = await dbContext.BulkInsertAsync(products, options => { options.InputColumns = o => new { o.Id, o.Price, o.OutOfStock, o.StatusString }; });
+        int withStatus = dbContext.Products.Count(o => o.StatusString == "Active");
+
+        Assert.IsTrue(rowsInserted == products.Count, "The number of rows inserted must match the count of product list");
+        Assert.IsTrue(withStatus == products.Count, "StatusString must be inserted using the store column named Status");
+    }
 }

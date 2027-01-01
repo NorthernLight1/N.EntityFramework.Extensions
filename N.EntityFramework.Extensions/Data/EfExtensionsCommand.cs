@@ -10,7 +10,7 @@ namespace N.EntityFramework.Extensions
         public string NewValue { get; set; }
         public DbConnection Connection { get; internal set; }
 
-        internal bool Execute(DbCommand command, DbCommandInterceptionContext<DbDataReader> interceptionContext)
+        internal bool Execute(DbCommand command)
         {
             if (CommandType == EfExtensionsCommandType.ChangeTableName)
             {

@@ -66,6 +66,70 @@ namespace N.EntityFramework.Extensions
             string propertyName = mapping != null ? mapping.Property.Name : storeColumnName;
             return ClrType.GetProperty(propertyName) ?? ClrType.GetProperty(storeColumnName);
         }
+        internal string GetStoreColumnName(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return name;
+            var byColumn = this.Columns.FirstOrDefault(o => o.Column.Name == name);
+            if (byColumn != null)
+                return byColumn.Column.Name;
+            var byProperty = this.Columns.FirstOrDefault(o => o.Property.Name == name);
+            if (byProperty != null)
+                return byProperty.Column.Name;
+            if (PropertyPaths != null)
+            {
+                for (int i = 0; i < PropertyPaths.Count; i++)
+                {
+                    var path = PropertyPaths[i];
+                    if (string.Join(".", path) == name)
+                        return Columns[i].Column.Name;
+                }
+            }
+            return name;
+        }
+        internal IEnumerable<string> ToStoreColumnNames(IEnumerable<string> names)
+        {
+            return names.Select(GetStoreColumnName);
+        }
+        internal void SetColumnValue(object entity, string storeColumnName, object value)
+        {
+            if (entity == null)
+                return;
+            string[] path = null;
+            int columnIndex = Columns.FindIndex(c => c.Column.Name == storeColumnName);
+            if (columnIndex >= 0)
+                path = GetPropertyPath(columnIndex);
+            else if (PropertyPaths != null)
+            {
+                columnIndex = PropertyPaths.FindIndex(p => string.Join(".", p) == storeColumnName);
+                if (columnIndex >= 0)
+                    path = PropertyPaths[columnIndex];
+            }
+            if (path == null || path.Length == 0)
+                path = new[] { storeColumnName };
+
+            object current = entity;
+            for (int i = 0; i < path.Length - 1; i++)
+            {
+                var nestedProperty = current.GetType().GetProperty(path[i]);
+                if (nestedProperty == null)
+                    return;
+                object nested = nestedProperty.GetValue(current, null);
+                if (nested == null)
+                {
+                    var nestedType = nestedProperty.PropertyType;
+                    if (nestedType.IsValueType || nestedType.GetConstructor(Type.EmptyTypes) == null)
+                        return;
+                    nested = Activator.CreateInstance(nestedType);
+                    nestedProperty.SetValue(current, nested, null);
+                }
+                current = nested;
+            }
+            var leaf = current.GetType().GetProperty(path[path.Length - 1])
+                ?? current.GetType().GetProperty(storeColumnName);
+            if (leaf != null)
+                leaf.SetValue(current, value, null);
+        }
         public IEnumerable<string> GetColumns(bool includeIdentity = false, bool includeComputed = false)
         {
             var columns = new List<string>();

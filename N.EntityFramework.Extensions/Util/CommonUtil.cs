@@ -31,17 +31,21 @@ namespace N.EntityFramework.Extensions.Util
         {
             return columns.Select(s => s.StartsWith("[") && s.EndsWith("]") ? string.Format("[{0}].{1}", tableAlias, s) : string.Format("[{0}].[{1}]", tableAlias, s));
         }
-        internal static IEnumerable<string> FilterColumns<T>(IEnumerable<string> columnNames, string[] primaryKeyColumnNames, Expression<Func<T, object>> inputColumns = null, Expression<Func<T, object>> ignoreColumns = null)
+        internal static IEnumerable<string> FilterColumns<T>(IEnumerable<string> columnNames, string[] primaryKeyColumnNames, Expression<Func<T, object>> inputColumns = null, Expression<Func<T, object>> ignoreColumns = null, TableMapping tableMapping = null)
         {
             var filteredColumnNames = columnNames;
             if (inputColumns != null)
             {
                 var inputColumnNames = inputColumns.GetObjectProperties();
+                if (tableMapping != null)
+                    inputColumnNames = tableMapping.ToStoreColumnNames(inputColumnNames).ToList();
                 filteredColumnNames = filteredColumnNames.Intersect(inputColumnNames);
             }
             if (ignoreColumns != null)
             {
                 var ignoreColumnNames = ignoreColumns.GetObjectProperties();
+                if (tableMapping != null)
+                    ignoreColumnNames = tableMapping.ToStoreColumnNames(ignoreColumnNames).ToList();
                 if (ignoreColumnNames.Intersect(primaryKeyColumnNames).Any())
                 {
                     throw new InvalidDataException("Primary key columns can not be ignored in BulkInsertOptions.IgnoreColumns");
