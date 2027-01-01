@@ -1,7 +1,8 @@
 # Manual workflow: publish to NuGet and create a GitHub release with source zip.
 # Run from Actions tab → "Publish and Release" → "Run workflow".
 # NuGet publish uses Trusted Publishing (OIDC), not an API key.
-# nuget.org policy must match: owner NorthernLight1, repo N.EntityFramework.Extensions, workflow release.yml
+# GitHub policy: owner NorthernLight1, repo N.EntityFramework.Extensions, workflow release.yml
+# NuGet/login user must be the nuget.org profile that created the policy (Northern25), not the GitHub owner.
 
 name: Publish and Release
 
@@ -54,7 +55,7 @@ jobs:
         uses: NuGet/login@v1
         id: login
         with:
-          user: ${{ vars.NUGET_USER || 'NorthernLight1' }}
+          user: ${{ vars.NUGET_USER || 'Northern25' }}
 
       - name: Publish to NuGet
         if: ${{ inputs.nuget_publish }}
