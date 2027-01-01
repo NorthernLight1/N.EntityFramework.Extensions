@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
@@ -51,6 +52,19 @@ namespace N.EntityFramework.Extensions.Util
                 }
             }
             return filteredColumnNames;
+        }
+        internal static string ToCsvField(object value, string textQualifier)
+        {
+            string text = value == null || value == DBNull.Value
+                ? string.Empty
+                : Convert.ToString(value, CultureInfo.InvariantCulture);
+            // When a qualifier is used, double any embedded qualifier so the field can't break the CSV
+            // structure (and to prevent CSV/formula injection via an unescaped qualifier).
+            if (!string.IsNullOrEmpty(textQualifier) && text.Contains(textQualifier))
+            {
+                text = text.Replace(textQualifier, textQualifier + textQualifier);
+            }
+            return text;
         }
         internal static string FormatTableName(string tableName)
         {

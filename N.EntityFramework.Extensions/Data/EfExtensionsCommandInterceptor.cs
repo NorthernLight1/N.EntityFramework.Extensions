@@ -33,8 +33,8 @@ namespace N.EntityFramework.Extensions
             {
                 if (extensionCommand.Value.Connection == command.Connection)
                 {
-                    extensionCommand.Value.Execute(command, interceptionContext);
-                    extensionCommands.TryRemove(extensionCommand.Key, out _);
+                    if (extensionCommand.Value.Execute(command, interceptionContext))
+                        extensionCommands.TryRemove(extensionCommand.Key, out _);
                 }
             }
         }

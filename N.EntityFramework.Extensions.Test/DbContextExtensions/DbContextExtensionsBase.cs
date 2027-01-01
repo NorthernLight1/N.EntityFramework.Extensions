@@ -31,6 +31,7 @@ public class DbContextExtensionsBase
         dbContext.ProductsWithCustomSchema.Truncate();
         dbContext.ProductsWithComplexKey.Truncate();
         dbContext.ProductsWithTrigger.Truncate();
+        dbContext.OrdersWithComplexType.Truncate();
         dbContext.Database.ClearTable("TphPeople");
         dbContext.Database.ClearTable("TpcCustomer");
         dbContext.Database.ClearTable("TpcVendor");

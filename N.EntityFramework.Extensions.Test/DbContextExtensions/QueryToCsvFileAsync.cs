@@ -1,7 +1,9 @@
-﻿using System.IO;
+﻿using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using N.EntityFramework.Extensions.Test.Data;
 
 namespace N.EntityFramework.Extensions.Test.DbContextExtensions;
 
@@ -44,5 +46,20 @@ public class QueryToCsvFileAsync : DbContextExtensionsBase
         Assert.IsTrue(count > 0, "There should be existing data in the source table");
         Assert.IsTrue(queryToCsvFileResult.DataRowCount == count, "The number of data rows written to the file should match the count from the database");
         Assert.IsTrue(queryToCsvFileResult.TotalRowCount == count + 1, "The total number of rows written to the file should match the count from the database plus the header row");
+    }
+    [TestMethod]
+    public async Task With_Embedded_TextQualifier()
+    {
+        var dbContext = SetupDbContext(false);
+        await dbContext.BulkInsertAsync(new List<Order>
+        {
+            new Order { ExternalId = "say \"hello\"", Price = 1.57M }
+        });
+        string filePath = "QueryToCsvFileAsync_Embedded_TextQualifier-Test.csv";
+        var result = await dbContext.Orders.QueryToCsvFileAsync(filePath, options => { options.ColumnDelimiter = ","; options.TextQualifer = "\""; });
+        string csv = File.ReadAllText(filePath);
+
+        Assert.IsTrue(result.DataRowCount == 1, "One data row should be written");
+        Assert.IsTrue(csv.Contains("say \"\"hello\"\""), "Embedded text qualifiers must be doubled so the CSV field stays valid");
     }
 }

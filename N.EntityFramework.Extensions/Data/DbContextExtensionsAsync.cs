@@ -72,7 +72,7 @@ namespace N.EntityFramework.Extensions
         }
         public static async Task<List<T>> BulkFetchAsync<T, U>(this DbSet<T> dbSet, IEnumerable<U> entities, Action<BulkFetchOptions<T>> optionsAction, CancellationToken cancellationToken = default) where T : class, new()
         {
-            return await dbSet.BulkFetchAsync(entities, optionsAction.Build());
+            return await dbSet.BulkFetchAsync(entities, optionsAction.Build(), cancellationToken);
         }
         public static async Task<List<T>> BulkFetchAsync<T, U>(this DbSet<T> dbSet, IEnumerable<U> entities, BulkFetchOptions<T> options, CancellationToken cancellationToken = default) where T : class, new()
         {
@@ -132,87 +132,87 @@ namespace N.EntityFramework.Extensions
                 sqlQuery.SelectColumns(columnsToFetch);
             }
             using (var command = dbContext.Database.CreateCommand(Enums.ConnectionBehavior.New))
+            using (command.Connection) // ConnectionBehavior.New returns a cloned connection we own and must dispose
             {
                 command.CommandText = sqlQuery.Sql;
                 command.Parameters.AddRange(sqlQuery.Parameters);
-                var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-                List<PropertyInfo> propertySetters = new List<PropertyInfo>();
-                var entityType = typeof(T);
-                for (int i = 0; i < reader.FieldCount; i++)
+                using (var reader = await command.ExecuteReaderAsync(cancellationToken))
                 {
-                    propertySetters.Add(entityType.GetProperty(reader.GetName(i)));
-                }
-                //Read data
-                int batch = 1;
-                int count = 0;
-                int totalCount = 0;
-                var entities = new List<T>();
-                while (await reader.ReadAsync(cancellationToken))
-                {
-                    var entity = new T();
+                    List<PropertyInfo> propertySetters = new List<PropertyInfo>();
+                    var entityType = typeof(T);
                     for (int i = 0; i < reader.FieldCount; i++)
                     {
-                        var value = reader.GetValue(i);
-                        if (value == DBNull.Value)
-                            value = null;
-                        var setter = propertySetters[i];
-                        if (setter != null)
-                            setter.SetValue(entity, value);
+                        propertySetters.Add(entityType.GetProperty(reader.GetName(i)));
                     }
-                    entities.Add(entity);
-                    count++;
-                    totalCount++;
-                    if (count == options.BatchSize)
+                    //Read data
+                    int batch = 1;
+                    int count = 0;
+                    int totalCount = 0;
+                    var entities = new List<T>();
+                    while (await reader.ReadAsync(cancellationToken))
                     {
-                        await action(new FetchResult<T> { Results = entities, Batch = batch });
-                        entities.Clear();
-                        count = 0;
-                        batch++;
+                        var entity = new T();
+                        for (int i = 0; i < reader.FieldCount; i++)
+                        {
+                            var value = reader.GetValue(i);
+                            if (value == DBNull.Value)
+                                value = null;
+                            var setter = propertySetters[i];
+                            if (setter != null)
+                                setter.SetValue(entity, value);
+                        }
+                        entities.Add(entity);
+                        count++;
+                        totalCount++;
+                        if (count == options.BatchSize)
+                        {
+                            await action(new FetchResult<T> { Results = entities, Batch = batch });
+                            entities.Clear();
+                            count = 0;
+                            batch++;
+                        }
+                        cancellationToken.ThrowIfCancellationRequested();
                     }
-                    cancellationToken.ThrowIfCancellationRequested();
-                }
 
-                if (entities.Count > 0)
-                    await action(new FetchResult<T> { Results = entities, Batch = batch });
-                //close the DataReader
-                reader.Close();
+                    if (entities.Count > 0)
+                        await action(new FetchResult<T> { Results = entities, Batch = batch });
+                }
             }
         }
         private static async Task<List<T>> FetchInternalAsync<T>(this DbContext dbContext, string sqlText, CancellationToken cancellationToken = default, object[] parameters = null) where T : class, new()
         {
             using (var command = dbContext.Database.CreateCommand(Enums.ConnectionBehavior.New))
+            using (command.Connection) // ConnectionBehavior.New returns a cloned connection we own and must dispose
             {
                 command.CommandText = sqlText;
                 if (parameters != null)
                     command.Parameters.AddRange(parameters);
 
-                var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-                List<PropertyInfo> propertySetters = new List<PropertyInfo>();
-                var entities = new List<T>();
-                var entityType = typeof(T);
-                for (int i = 0; i < reader.FieldCount; i++)
+                using (var reader = await command.ExecuteReaderAsync(cancellationToken))
                 {
-                    propertySetters.Add(entityType.GetProperty(reader.GetName(i)));
-                }
-                while (await reader.ReadAsync(cancellationToken))
-                {
-                    var entity = new T();
+                    List<PropertyInfo> propertySetters = new List<PropertyInfo>();
+                    var entities = new List<T>();
+                    var entityType = typeof(T);
                     for (int i = 0; i < reader.FieldCount; i++)
                     {
-                        var value = reader.GetValue(i);
-                        if (value == DBNull.Value)
-                            value = null;
-                        var setter = propertySetters[i];
-                        if (setter != null)
-                            setter.SetValue(entity, value);
+                        propertySetters.Add(entityType.GetProperty(reader.GetName(i)));
                     }
-                    entities.Add(entity);
+                    while (await reader.ReadAsync(cancellationToken))
+                    {
+                        var entity = new T();
+                        for (int i = 0; i < reader.FieldCount; i++)
+                        {
+                            var value = reader.GetValue(i);
+                            if (value == DBNull.Value)
+                                value = null;
+                            var setter = propertySetters[i];
+                            if (setter != null)
+                                setter.SetValue(entity, value);
+                        }
+                        entities.Add(entity);
+                    }
+                    return entities;
                 }
-                //close the DataReader
-                reader.Close();
-                return entities;
             }
         }
         public async static Task<int> BulkInsertAsync<T>(this DbContext context, IEnumerable<T> entities, CancellationToken cancellationToken = default) where T : class
@@ -253,45 +253,36 @@ namespace N.EntityFramework.Extensions
                     context.Database.CloneTable(destinationTableName, stagingTableName, columnNames, Common.Constants.InternalId_ColumnName);
                     var bulkInsertResult = await BulkInsertAsync(entities, options, tableMapping, dbConnection, transaction, stagingTableName, columnNames, SqlClientUtil.GetSqlBulkCopyOptionsKeepIdentity(dbConnection), true, true, cancellationToken);
 
-                    List<string> columnsToOutput = new List<string> { "$action", string.Format("{0}.{1}", "s", Constants.InternalId_ColumnName) };
                     List<PropertyInfo> propertySetters = new List<PropertyInfo>();
-                    Type clrType = tableMapping.ClrType;
-
-                    foreach (var autoGeneratedColumnName in autoGeneratedColumnNames)
-                    {
-                        columnsToOutput.Add(string.Format("inserted.[{0}]", autoGeneratedColumnName));
-                        propertySetters.Add(clrType.GetProperty(autoGeneratedColumnName));
-                    }
-
-                    bool outputColumns = options.AutoMapOutput && columnsToOutput.Count > 0;
-                    string insertSqlText = string.Format("MERGE {0} t USING {1} s ON {2} WHEN NOT MATCHED THEN INSERT ({3}) VALUES ({3}){4};",
+                    var outputColumns = SqlUtil.BuildAutoMapOutputColumns(tableMapping, autoGeneratedColumnNames, propertySetters, false);
+                    bool useOutput = options.AutoMapOutput && autoGeneratedColumnNames.Any();
+                    string insertSqlText = string.Format("MERGE {0} t USING {1} s ON {2} WHEN NOT MATCHED THEN INSERT ({3}) VALUES ({3})",
                         destinationTableName,
                         stagingTableName,
                         options.InsertIfNotExists ? CommonUtil<T>.GetJoinConditionSql(options.InsertOnCondition, primaryKeyColumnNames, "t", "s") : "1=2",
-                        SqlUtil.ConvertToColumnString(columnsToInsert),
-                        outputColumns ? " OUTPUT " + SqlUtil.ConvertToColumnString(columnsToOutput) : "");
+                        SqlUtil.ConvertToColumnString(columnsToInsert));
+                    insertSqlText = useOutput
+                        ? SqlUtil.WrapMergeWithOutputInto(insertSqlText, outputColumns)
+                        : insertSqlText + ";";
 
                     if (options.KeepIdentity && tableMapping.HasIdentity)
                         SqlUtil.ToggleIdentityInsert(true, destinationTableName, dbConnection, transaction);
-                    var bulkQueryResult = await context.BulkQueryAsync( insertSqlText, dbConnection, transaction, options, cancellationToken);
+                    var bulkQueryResult = await context.BulkQueryAsync(insertSqlText, dbConnection, transaction, options, cancellationToken);
                     if (options.KeepIdentity && tableMapping.HasIdentity)
                         SqlUtil.ToggleIdentityInsert(false, destinationTableName, dbConnection, transaction);
-                    rowsAffected = bulkQueryResult.RowsAffected;
+                    rowsAffected = SqlUtil.GetRowsAffected(bulkQueryResult.RowsAffected, bulkQueryResult.Results.Count());
 
                     if (options.AutoMapOutput)
                     {
-                        if (rowsAffected == entities.Count())
+                        foreach (var result in bulkQueryResult.Results)
                         {
-                            foreach (var result in bulkQueryResult.Results)
+                            int entityId = (int)result[1];
+                            var entity = bulkInsertResult.EntityMap[entityId];
+                            for (int i = 0; i < propertySetters.Count; i++)
                             {
-                                int entityId = (int)result[1];
-                                var entity = bulkInsertResult.EntityMap[entityId];
-                                for (int i = 2; i < columnsToOutput.Count; i++)
-                                {
-                                    var setter = propertySetters[i - 2];
-                                    if (setter != null)
-                                        setter.SetValue(entity, SqlUtil.GetDBValue(result[i]));
-                                }
+                                var setter = propertySetters[i];
+                                if (setter != null)
+                                    setter.SetValue(entity, SqlUtil.GetDBValue(result[i + 2]));
                             }
                         }
                     }
@@ -322,7 +313,7 @@ namespace N.EntityFramework.Extensions
                 foreach (var column in dataReader.TableMapping.Columns)
                 {
                     if (inputColumns == null || (inputColumns != null && inputColumns.Contains(column.Column.Name)))
-                        sqlBulkCopy.ColumnMappings.Add(column.Property.Name, column.Column.Name);
+                        sqlBulkCopy.ColumnMappings.Add(column.Column.Name, column.Column.Name);
                 }
                 if (includeConditionColumns)
                 {
@@ -444,27 +435,20 @@ namespace N.EntityFramework.Extensions
 
                     IEnumerable<string> columnsToInsert = CommonUtil.FormatColumns(columnNames.Where(o => !options.GetIgnoreColumnsOnInsert().Contains(o)));
                     IEnumerable<string> columnstoUpdate = CommonUtil.FormatColumns(columnNames.Where(o => !options.GetIgnoreColumnsOnUpdate().Contains(o))).Select(o => string.Format("t.{0}=s.{0}", o));
-                    List<string> columnsToOutput = new List<string> { "$action", string.Format("{0}.{1}", "s", Constants.InternalId_ColumnName) };
                     List<PropertyInfo> propertySetters = new List<PropertyInfo>();
-                    Type entityType = typeof(T);
+                    var outputColumns = SqlUtil.BuildAutoMapOutputColumns(tableMapping, autoGeneratedColumnNames, propertySetters, true);
 
-                    foreach (var autoGeneratedColumnName in autoGeneratedColumnNames)
-                    {
-                        columnsToOutput.Add(string.Format("inserted.[{0}]", autoGeneratedColumnName));
-                        columnsToOutput.Add(string.Format("deleted.[{0}]", autoGeneratedColumnName));
-                        propertySetters.Add(entityType.GetProperty(autoGeneratedColumnName));
-                    }
-
-                    string mergeSqlText = string.Format("MERGE {0} t USING {1} s ON ({2}) WHEN NOT MATCHED BY TARGET THEN INSERT ({3}) VALUES ({3}) WHEN MATCHED THEN UPDATE SET {4}{5}OUTPUT {6};",
+                    string mergeSqlText = string.Format("MERGE {0} t USING {1} s ON ({2}) WHEN NOT MATCHED BY TARGET THEN INSERT ({3}) VALUES ({3}) WHEN MATCHED THEN UPDATE SET {4}{5}",
                         destinationTableName, stagingTableName, CommonUtil<T>.GetJoinConditionSql(options.MergeOnCondition, primaryKeyColumnNames, "s", "t"),
                         SqlUtil.ConvertToColumnString(columnsToInsert),
                         SqlUtil.ConvertToColumnString(columnstoUpdate),
-                        options.DeleteIfNotMatched ? " WHEN NOT MATCHED BY SOURCE THEN DELETE " : " ",
-                        SqlUtil.ConvertToColumnString(columnsToOutput)
-                        );
+                        options.DeleteIfNotMatched ? " WHEN NOT MATCHED BY SOURCE THEN DELETE " : "");
+                    mergeSqlText = options.AutoMapOutput
+                        ? SqlUtil.WrapMergeWithOutputInto(mergeSqlText, outputColumns)
+                        : mergeSqlText + ";";
 
                     var bulkQueryResult = await context.BulkQueryAsync(mergeSqlText, dbConnection, transaction, options, cancellationToken);
-                    rowsAffected = bulkQueryResult.RowsAffected;
+                    rowsAffected = SqlUtil.GetRowsAffected(bulkQueryResult.RowsAffected, bulkQueryResult.Results.Count());
 
                     if (options.AutoMapOutput)
                     {
@@ -478,11 +462,13 @@ namespace N.EntityFramework.Extensions
                                 entity = bulkInsertResult.EntityMap[entityId];
                                 if (entity != null)
                                 {
-                                    for (int i = 2; i < autoGeneratedColumnNames.Count() + 2; i++)
+                                    // Each auto-generated column contributes two output columns (inserted + deleted),
+                                    // so step by 2 and read the "inserted" value at index 2 + (k * 2).
+                                    for (int k = 0; k < propertySetters.Count; k++)
                                     {
-                                        var setter = propertySetters[i - 2];
+                                        var setter = propertySetters[k];
                                         if (setter != null)
-                                            setter.SetValue(entity, SqlUtil.GetDBValue(result[i]));
+                                            setter.SetValue(entity, SqlUtil.GetDBValue(result[2 + (k * 2)]));
                                     }
                                 }
                             }
@@ -548,7 +534,7 @@ namespace N.EntityFramework.Extensions
                         throw new InvalidDataException("BulkUpdate requires that the entity have a primary key or the Options.UpdateOnCondition must be set.");
 
                     context.Database.CloneTable(destinationTableName, stagingTableName);
-                    await BulkInsertAsync(entities, options, tableMapping, dbConnection, transaction, stagingTableName, null, SqlClientUtil.GetSqlBulkCopyOptionsKeepIdentity(dbConnection));
+                    await BulkInsertAsync(entities, options, tableMapping, dbConnection, transaction, stagingTableName, null, SqlClientUtil.GetSqlBulkCopyOptionsKeepIdentity(dbConnection), false, true, cancellationToken);
 
                     var ignoreColumnSet = options.IgnoreColumns?.GetObjectProperties() ?? Enumerable.Empty<string>();
                     IEnumerable<string> columnstoUpdate = CommonUtil.FormatColumns(columnNames.Where(o => !ignoreColumnSet.Contains(o)));
@@ -815,7 +801,7 @@ namespace N.EntityFramework.Extensions
                         for (int i = 0; i < reader.FieldCount; i++)
                         {
                             streamWriter.Write(options.TextQualifer);
-                            streamWriter.Write(reader.GetName(i));
+                            streamWriter.Write(CommonUtil.ToCsvField(reader.GetName(i), options.TextQualifer));
                             streamWriter.Write(options.TextQualifer);
                             if (i != reader.FieldCount - 1)
                             {
@@ -833,7 +819,7 @@ namespace N.EntityFramework.Extensions
                         for (int i = 0; i < values.Length; i++)
                         {
                             streamWriter.Write(options.TextQualifer);
-                            streamWriter.Write(values[i]);
+                            streamWriter.Write(CommonUtil.ToCsvField(values[i], options.TextQualifer));
                             streamWriter.Write(options.TextQualifer);
                             if (i != values.Length - 1)
                             {

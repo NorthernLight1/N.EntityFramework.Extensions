@@ -22,6 +22,7 @@ namespace N.EntityFramework.Extensions
         private readonly IEnumerable<T> entities;
         private readonly IEnumerator<T> enumerator;
         private Dictionary<int, Func<T, object>> selectors;
+        private readonly List<string[]> propertyPaths;
         private EntityValueMode valueMode;
         private readonly Dictionary<int, ConditionPropertyMapping> conditions;
 
@@ -35,18 +36,21 @@ namespace N.EntityFramework.Extensions
             this.entities = entities;
             this.enumerator = entities.GetEnumerator();
             this.selectors = new Dictionary<int, Func<T, object>>();
+            this.propertyPaths = new List<string[]>();
             this.conditions = new Dictionary<int, ConditionPropertyMapping>();
             this.EntityMap = new Dictionary<long, T>();
             this.FieldCount = 0;
             this.TableMapping = tableMapping;
 
             int i = 0;
-            foreach (var column in tableMapping.Columns)
+            for (int c = 0; c < tableMapping.Columns.Count; c++)
             {
-                if (inputColumns == null || (inputColumns != null && inputColumns.Contains(column.Column.Name)))
+                var column = tableMapping.Columns[c];
+                if (inputColumns == null || inputColumns.Contains(column.Column.Name))
                 {
-                    columnIndexes[column.Property.Name] = i;
-                    columnNames[i] = column.Property.Name;
+                    columnIndexes[column.Column.Name] = i;
+                    columnNames[i] = column.Column.Name;
+                    propertyPaths.Add(tableMapping.GetPropertyPath(c));
                     i++;
                 }
             }
@@ -67,12 +71,9 @@ namespace N.EntityFramework.Extensions
             else
             {
                 this.valueMode = EntityValueMode.MemberAccess;
-                foreach (var column in columnIndexes)
+                for (int s = 0; s < propertyPaths.Count; s++)
                 {
-                    var typeExpression = Expression.Parameter(type, "type");
-                    var propertyExpression = Expression.PropertyOrField(typeExpression, column.Key);
-                    var expression = Expression.Lambda<Func<T, object>>(Expression.Convert(propertyExpression, typeof(object)), typeExpression);
-                    selectors[column.Value] = expression.Compile();
+                    selectors[s] = BuildMemberSelector(type, propertyPaths[s]);
                 }
             }
             foreach (var condition in TableMapping.Conditions)
@@ -88,6 +89,43 @@ namespace N.EntityFramework.Extensions
             }
 
             this.FieldCount = i;
+        }
+
+        private static object GetPathValue(object instance, string[] path)
+        {
+            object current = instance;
+            foreach (var name in path)
+            {
+                if (current == null)
+                    return null;
+                var property = current.GetType().GetProperty(name);
+                if (property == null)
+                    return current;
+                current = property.GetValue(current, null);
+            }
+            return current;
+        }
+
+        private static Func<T, object> BuildMemberSelector(Type entityType, string[] path)
+        {
+            var parameter = Expression.Parameter(entityType, "entity");
+            return Expression.Lambda<Func<T, object>>(BuildMemberPath(parameter, path, 0), parameter).Compile();
+        }
+
+        private static Expression BuildMemberPath(Expression instance, string[] path, int index)
+        {
+            var access = Expression.PropertyOrField(instance, path[index]);
+            if (index == path.Length - 1)
+                return Expression.Convert(access, typeof(object));
+
+            Expression rest = BuildMemberPath(access, path, index + 1);
+            if (access.Type.IsValueType && Nullable.GetUnderlyingType(access.Type) == null)
+                return rest;
+
+            return Expression.Condition(
+                Expression.NotEqual(access, Expression.Constant(null, access.Type)),
+                rest,
+                Expression.Constant(null, typeof(object)));
         }
 
         public object this[int i] => throw new NotImplementedException();
@@ -232,17 +270,9 @@ namespace N.EntityFramework.Extensions
                     {
                         return ((IDictionary<string, object>)obj)[this.columnNames[i]];
                     }
-                    else if (i < this.columnNames.Count)
+                    else if (i < this.propertyPaths.Count)
                     {
-                        var property = obj.GetType().GetProperty(this.columnNames[i]);
-                        if (property != null)
-                        {
-                            return property.GetValue(obj, null);
-                        }
-                        else
-                        {
-                            return obj;
-                        }
+                        return GetPathValue(obj, this.propertyPaths[i]);
                     }
                     else
                     {

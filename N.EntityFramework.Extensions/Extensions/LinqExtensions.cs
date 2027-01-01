@@ -100,7 +100,7 @@ namespace N.EntityFramework.Extensions
             if (value is DateTime dt)
                 return "CAST('" + dt.ToString("yyyy-MM-ddTHH:mm:ss.fffffff") + "' AS DATETIME2)"; // Convert to ISO-8601
             if (value is DateTimeOffset dto)
-                return "'" + dto.ToString("yyyy-MM-ddTHH:mm:ss.fffffffzzzz") + "'"; // Convert to ISO-8601
+                return "CAST('" + dto.ToString("yyyy-MM-ddTHH:mm:ss.fffffffzzz") + "' AS DATETIMEOFFSET)"; // Convert to ISO-8601
             var valueType = value.GetType();
             if (valueType.IsEnum)
                 return Convert.ToString((int)value);
@@ -143,7 +143,9 @@ namespace N.EntityFramework.Extensions
                 i++;
             }
             stringBuilder.Replace("&&", "AND");
+            stringBuilder.Replace("||", "OR");
             stringBuilder.Replace("==", "=");
+            stringBuilder.Replace("!=", "<>");
             return stringBuilder.ToString();
         }
         internal static string ToSqlUpdateSetExpression<T>(this Expression<T> expression, string tableName)

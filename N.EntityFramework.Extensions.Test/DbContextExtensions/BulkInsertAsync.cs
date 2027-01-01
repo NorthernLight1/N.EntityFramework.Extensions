@@ -29,6 +29,74 @@ public class BulkInsertAsync : DbContextExtensionsBase
         Assert.IsTrue(newTotal - oldTotal == rowsInserted, "The new count minus the old count should match the number of rows inserted.");
     }
     [TestMethod]
+    public async Task With_Complex_Type()
+    {
+        var dbContext = SetupDbContext(false);
+        var orders = new List<OrderWithComplexType>();
+        for (int i = 1; i < 1000; i++)
+        {
+            orders.Add(new OrderWithComplexType
+            {
+                Price = 1.57M,
+                ShipFrom = new Address
+                {
+                    AddressLine1 = $"123 Main St, {i}",
+                    City = "Atlanta",
+                    State = "GA",
+                    PostalCode = "30303"
+                },
+                ShipTo = new Address
+                {
+                    AddressLine1 = $"456 Oak St, {i}",
+                    City = "Boston",
+                    State = "MA",
+                    PostalCode = "02108"
+                }
+            });
+        }
+        int oldTotal = dbContext.OrdersWithComplexType.Count();
+        int rowsInserted = await dbContext.BulkInsertAsync(orders);
+        int newTotal = dbContext.OrdersWithComplexType.Count();
+
+        Assert.IsTrue(rowsInserted == orders.Count, "The number of rows inserted must match the count of order list");
+        Assert.IsTrue(newTotal - oldTotal == rowsInserted, "The new count minus the old count should match the number of rows inserted.");
+
+        var saved = dbContext.OrdersWithComplexType.OrderBy(o => o.Id).ToList();
+        var first = saved.First(o => o.ShipFrom.AddressLine1 == "123 Main St, 1");
+        Assert.AreEqual("Atlanta", first.ShipFrom.City);
+        Assert.AreEqual("GA", first.ShipFrom.State);
+        Assert.AreEqual("30303", first.ShipFrom.PostalCode);
+        Assert.AreEqual("456 Oak St, 1", first.ShipTo.AddressLine1);
+        Assert.AreEqual("Boston", first.ShipTo.City);
+        Assert.AreEqual("MA", first.ShipTo.State);
+        Assert.AreEqual("02108", first.ShipTo.PostalCode);
+        var last = saved.First(o => o.ShipFrom.AddressLine1 == "123 Main St, 999");
+        Assert.AreEqual("Atlanta", last.ShipFrom.City);
+        Assert.AreEqual("456 Oak St, 999", last.ShipTo.AddressLine1);
+        Assert.AreEqual("Boston", last.ShipTo.City);
+    }
+    [TestMethod]
+    public async Task With_Null_Complex_Type()
+    {
+        var dbContext = SetupDbContext(false);
+        var orders = new List<OrderWithComplexType>
+        {
+            new OrderWithComplexType
+            {
+                Price = 1.57M,
+                ShipFrom = new Address { AddressLine1 = "123 Main St", City = "Atlanta", State = "GA", PostalCode = "30303" },
+                ShipTo = null
+            }
+        };
+        int rowsInserted = await dbContext.BulkInsertAsync(orders);
+        var saved = dbContext.OrdersWithComplexType.Single();
+
+        Assert.IsTrue(rowsInserted == 1, "BulkInsert should succeed when a nested complex type is null");
+        Assert.AreEqual("Atlanta", saved.ShipFrom.City);
+        Assert.AreEqual("123 Main St", saved.ShipFrom.AddressLine1);
+        Assert.IsTrue(saved.ShipTo == null || saved.ShipTo.AddressLine1 == null, "Null complex type properties must be stored as null columns");
+    }
+    [TestMethod]
     public async Task With_Default_Options()
     {
         var dbContext = SetupDbContext(false);
@@ -342,9 +410,49 @@ public class BulkInsertAsync : DbContextExtensionsBase
         {
             products.Add(new ProductWithTrigger { Id = i.ToString(), Price = 1.57M });
         }
-        int rowsInserted = await dbContext.BulkInsertAsync(products, options => { options.AutoMapOutput = false; });
+        int rowsInserted = await dbContext.BulkInsertAsync(products, options => { options.AutoMapOutput = true; });
+        var productsInDb = dbContext.ProductsWithTrigger.ToList();
 
         Assert.IsTrue(rowsInserted == products.Count, "The number of rows inserted must match the count of products");
+        Assert.IsTrue(products.All(o => o.RowVersion != null && o.RowVersion.Length > 0), "AutoMapOutput must populate computed RowVersion even when the table has triggers");
+        Assert.IsTrue(products.All(o => productsInDb.Any(d => d.Id == o.Id && d.RowVersion.SequenceEqual(o.RowVersion))), "Mapped RowVersion values must match the database after insert into a table with triggers");
+    }
+    [TestMethod]
+    public async Task With_Computed_Timestamp()
+    {
+        var dbContext = SetupDbContext(false);
+        var products = new List<Product>();
+        for (int i = 1; i < 100; i++)
+        {
+            products.Add(new Product { Id = i.ToString(), Price = 1.57M });
+        }
+        int rowsInserted = await dbContext.BulkInsertAsync(products, options => { options.AutoMapOutput = true; });
+        var productsInDb = dbContext.Products.ToList();
+
+        Assert.IsTrue(rowsInserted == products.Count, "The number of rows inserted must match the count of products");
+        Assert.IsTrue(products.All(o => o.RowVersion != null && o.RowVersion.Length > 0), "Computed/timestamp columns should be mapped back onto the entities");
+        Assert.IsTrue(products.All(o => productsInDb.Any(d => d.Id == o.Id && d.RowVersion.SequenceEqual(o.RowVersion))), "Mapped timestamp values must match the rows stored in the database");
+    }
+    [TestMethod]
+    public async Task With_Virtual_NavigationProperty()
+    {
+        var dbContext = SetupDbContext(false);
+        int categoryCountBefore = dbContext.ProductCategories.Count();
+        var products = new List<Product>();
+        for (int i = 1; i < 50; i++)
+        {
+            products.Add(new Product
+            {
+                Id = i.ToString(),
+                Price = 1.57M,
+                ProductCategory = new ProductCategory { Name = "virtual-nav-" + i }
+            });
+        }
+        int rowsInserted = await dbContext.BulkInsertAsync(products);
+        int categoryCountAfter = dbContext.ProductCategories.Count();
+
+        Assert.IsTrue(rowsInserted == products.Count, "BulkInsert should succeed when a virtual navigation property is populated");
+        Assert.IsTrue(categoryCountBefore == categoryCountAfter, "Virtual navigation properties must not be inserted as related rows");
     }
     [TestMethod]
     public async Task With_Options_InsertIfNotExists()

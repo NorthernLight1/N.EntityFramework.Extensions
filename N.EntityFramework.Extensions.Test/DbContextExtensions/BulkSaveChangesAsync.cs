@@ -218,10 +218,36 @@ public class BulkSaveChangesAsync : DbContextExtensionsBase
         }
         dbContext.ProductsWithTrigger.AddRange(productsToAdd);
 
-        int rowsAffected = await dbContext.BulkSaveChangesAsync(autoMapOutput: false);
+        int rowsAffected = await dbContext.BulkSaveChangesAsync(autoMapOutput: true);
         int newTotalCount = dbContext.ProductsWithTrigger.Where(o => o.Price == 10.57M).Count();
 
         Assert.IsTrue(rowsAffected == productsToAdd.Count, "The number of rows affected must equal the sum of entities added, deleted and updated");
         Assert.IsTrue(oldTotalCount + productsToAdd.Count == newTotalCount, "The number of products to add did not match what was expected.");
+        Assert.IsTrue(productsToAdd.All(o => o.RowVersion != null && o.RowVersion.Length > 0), "AutoMapOutput must populate computed RowVersion even when the table has triggers");
+    }
+    [TestMethod]
+    public async Task With_Complex_Type()
+    {
+        var dbContext = SetupDbContext(false);
+        var ordersToAdd = new List<OrderWithComplexType>();
+        for (int i = 1; i <= 25; i++)
+        {
+            ordersToAdd.Add(new OrderWithComplexType
+            {
+                Price = 10.57M,
+                ShipFrom = new Address { AddressLine1 = $"123 Main St, {i}", City = "Atlanta", State = "GA", PostalCode = "30303" },
+                ShipTo = new Address { AddressLine1 = $"456 Oak St, {i}", City = "Boston", State = "MA", PostalCode = "02108" }
+            });
+        }
+        dbContext.OrdersWithComplexType.AddRange(ordersToAdd);
+        int rowsAffected = await dbContext.BulkSaveChangesAsync();
+        var saved = dbContext.OrdersWithComplexType.OrderBy(o => o.Id).ToList();
+
+        Assert.IsTrue(rowsAffected == ordersToAdd.Count, "The number of rows affected must equal the number of complex type entities added");
+        Assert.IsTrue(saved.Count == ordersToAdd.Count, "All complex type orders must be persisted");
+        Assert.AreEqual("Atlanta", saved.First().ShipFrom.City);
+        Assert.AreEqual("Boston", saved.First().ShipTo.City);
+        Assert.AreEqual("123 Main St, 1", saved.First().ShipFrom.AddressLine1);
+        Assert.AreEqual("456 Oak St, 1", saved.First().ShipTo.AddressLine1);
     }
 }

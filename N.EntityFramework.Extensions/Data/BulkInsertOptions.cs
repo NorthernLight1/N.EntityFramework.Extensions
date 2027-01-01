@@ -16,7 +16,7 @@ namespace N.EntityFramework.Extensions
 
         public string[] GetInputColumns()
         {
-            return this.InputColumns == null ? null : this.InputColumns.Body.Type.GetProperties().Select(o => o.Name).ToArray();
+            return this.InputColumns == null ? null : this.InputColumns.GetObjectProperties().ToArray();
         }
 
         public BulkInsertOptions()

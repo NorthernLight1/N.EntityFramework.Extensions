@@ -22,11 +22,11 @@ namespace N.EntityFramework.Extensions
         }
         public List<string> GetIgnoreColumnsOnInsert()
         {
-            return this.IgnoreColumnsOnInsert == null ? new List<string>() : this.IgnoreColumnsOnInsert.Body.Type.GetProperties().Select(o => o.Name).ToList();
+            return this.IgnoreColumnsOnInsert == null ? new List<string>() : this.IgnoreColumnsOnInsert.GetObjectProperties();
         }
         public List<string> GetIgnoreColumnsOnUpdate()
         {
-            return this.IgnoreColumnsOnUpdate == null ? new List<string>() : this.IgnoreColumnsOnUpdate.Body.Type.GetProperties().Select(o => o.Name).ToList();
+            return this.IgnoreColumnsOnUpdate == null ? new List<string>() : this.IgnoreColumnsOnUpdate.GetObjectProperties();
         }
     }
 }

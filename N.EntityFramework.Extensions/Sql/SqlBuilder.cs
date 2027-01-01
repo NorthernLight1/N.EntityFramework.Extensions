@@ -27,7 +27,7 @@ namespace N.EntityFramework.Extensions.Sql
         private void Initialize(string sqlText)
         {
             //Clean Sql Text
-            sqlText = sqlText.Replace("\r\n", " ");
+            sqlText = sqlText.Replace("\r\n", " ").Replace("\n", " ").Replace("\r", " ");
             //Process Sql Text
             string curClause = string.Empty;
             int curClauseIndex = 0, wrappedCount = 0;

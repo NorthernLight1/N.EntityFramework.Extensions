@@ -14,6 +14,13 @@ namespace N.EntityFramework.Extensions
         {
             if (CommandType == EfExtensionsCommandType.ChangeTableName)
             {
+                // Only apply (and allow the caller to consume) this rewrite when the target table
+                // actually appears in the command, so a pending rewrite isn't applied to an
+                // unrelated query that happens to run first on the same connection.
+                if (string.IsNullOrEmpty(OldValue) || !command.CommandText.Contains(OldValue))
+                {
+                    return false;
+                }
                 command.CommandText = command.CommandText.Replace(OldValue, NewValue);
             }
 
