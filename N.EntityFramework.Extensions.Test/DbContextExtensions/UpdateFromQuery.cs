@@ -173,6 +173,19 @@ public class UpdateFromQuery : DbContextExtensionsBase
         Assert.IsTrue(matchCount == rowUpdated, "The match count must be equal the number of rows updated in the database.");
     }
     [TestMethod]
+    public void With_Contains_Empty_List()
+    {
+        var dbContext = SetupDbContext(false);
+        var guid = Guid.NewGuid();
+        var emptyList = new List<long>();
+        var orders = dbContext.Orders.Where(o => emptyList.Contains(o.Id));
+        int rowsToUpdate = orders.Count();
+        int rowsUpdated = orders.UpdateFromQuery(o => new Order { GlobalId = guid });
+
+        Assert.IsTrue(rowsToUpdate == 0, "There must be no orders in database that match this condition");
+        Assert.IsTrue(rowsToUpdate == rowsUpdated, "The number of rows updated must match the count of existing rows in database");
+    }
+    [TestMethod]
     public void With_MethodCall()
     {
         var dbContext = SetupDbContext(true);
@@ -283,5 +296,21 @@ public class UpdateFromQuery : DbContextExtensionsBase
         Assert.IsTrue(oldTotal > 0, "There must be orders in database that match this condition (Price < 10)");
         Assert.IsTrue(rowUpdated == oldTotal, "The number of rows update must match the count of rows that match the condition (Price < 10)");
         Assert.IsTrue(newTotal == 0, "The new count must be 0 to indicate all records were updated");
+    }
+    [TestMethod]
+    public void With_Renamed_Column()
+    {
+        var dbContext = SetupDbContext(false);
+        dbContext.BulkInsert(new List<Product>
+        {
+            new Product { Id = "a", Price = 1M, StatusString = "Active" },
+            new Product { Id = "b", Price = 2M, StatusString = "Active" }
+        });
+        int rowUpdated = dbContext.Products.Where(p => p.StatusString == "Active")
+            .UpdateFromQuery(p => new Product { StatusString = "Closed" });
+        int closedCount = dbContext.Products.Count(p => p.StatusString == "Closed");
+
+        Assert.AreEqual(2, rowUpdated);
+        Assert.AreEqual(2, closedCount);
     }
 }

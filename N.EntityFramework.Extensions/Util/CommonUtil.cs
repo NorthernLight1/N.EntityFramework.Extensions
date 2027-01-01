@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
@@ -30,17 +31,21 @@ namespace N.EntityFramework.Extensions.Util
         {
             return columns.Select(s => s.StartsWith("[") && s.EndsWith("]") ? string.Format("[{0}].{1}", tableAlias, s) : string.Format("[{0}].[{1}]", tableAlias, s));
         }
-        internal static IEnumerable<string> FilterColumns<T>(IEnumerable<string> columnNames, string[] primaryKeyColumnNames, Expression<Func<T, object>> inputColumns = null, Expression<Func<T, object>> ignoreColumns = null)
+        internal static IEnumerable<string> FilterColumns<T>(IEnumerable<string> columnNames, string[] primaryKeyColumnNames, Expression<Func<T, object>> inputColumns = null, Expression<Func<T, object>> ignoreColumns = null, TableMapping tableMapping = null)
         {
             var filteredColumnNames = columnNames;
             if (inputColumns != null)
             {
                 var inputColumnNames = inputColumns.GetObjectProperties();
+                if (tableMapping != null)
+                    inputColumnNames = tableMapping.ToStoreColumnNames(inputColumnNames).ToList();
                 filteredColumnNames = filteredColumnNames.Intersect(inputColumnNames);
             }
             if (ignoreColumns != null)
             {
                 var ignoreColumnNames = ignoreColumns.GetObjectProperties();
+                if (tableMapping != null)
+                    ignoreColumnNames = tableMapping.ToStoreColumnNames(ignoreColumnNames).ToList();
                 if (ignoreColumnNames.Intersect(primaryKeyColumnNames).Any())
                 {
                     throw new InvalidDataException("Primary key columns can not be ignored in BulkInsertOptions.IgnoreColumns");
@@ -51,6 +56,19 @@ namespace N.EntityFramework.Extensions.Util
                 }
             }
             return filteredColumnNames;
+        }
+        internal static string ToCsvField(object value, string textQualifier)
+        {
+            string text = value == null || value == DBNull.Value
+                ? string.Empty
+                : Convert.ToString(value, CultureInfo.InvariantCulture);
+            // When a qualifier is used, double any embedded qualifier so the field can't break the CSV
+            // structure (and to prevent CSV/formula injection via an unescaped qualifier).
+            if (!string.IsNullOrEmpty(textQualifier) && text.Contains(textQualifier))
+            {
+                text = text.Replace(textQualifier, textQualifier + textQualifier);
+            }
+            return text;
         }
         internal static string FormatTableName(string tableName)
         {

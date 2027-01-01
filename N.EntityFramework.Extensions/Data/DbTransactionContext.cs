@@ -52,6 +52,10 @@ namespace N.EntityFramework.Extensions
         public void Dispose()
         {
             context.Database.CommandTimeout = defaultCommandTimeout;
+            if (this.ownsTransaction && this.transaction != null)
+            {
+                this.transaction.Dispose();
+            }
             if (closeConnection | (Connection.State == System.Data.ConnectionState.Open && connectionBehavior == ConnectionBehavior.New))
             {
                 this.Connection.Close();

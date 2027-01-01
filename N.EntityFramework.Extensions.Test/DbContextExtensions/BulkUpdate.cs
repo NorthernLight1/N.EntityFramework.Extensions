@@ -1,4 +1,5 @@
-﻿using System.Data.Entity;
+﻿using System.Collections.Generic;
+using System.Data.Entity;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using N.EntityFramework.Extensions.Test.Data;
@@ -220,5 +221,76 @@ public class BulkUpdate : DbContextExtensionsBase
         Assert.IsTrue(rowsUpdated == orders.Count, "The number of rows updated must match the count of entities that were retrieved");
         Assert.IsTrue(newOrders == rowsUpdated, "The count of new orders must be equal the number of rows updated in the database.");
         Assert.IsTrue(rollbackTotal == orders.Count, "The number of rows after the transacation has been rollbacked should match the original count");
+    }
+    [TestMethod]
+    public void With_Computed_Timestamp()
+    {
+        var dbContext = SetupDbContext(true);
+        var products = dbContext.Products.Where(o => o.Price == 1.25M).OrderBy(o => o.Id).Take(50).ToList();
+        foreach (var product in products)
+        {
+            product.Price = 9.99M;
+        }
+        int rowsUpdated = dbContext.BulkUpdate(products);
+        int newTotal = dbContext.Products.Count(o => o.Price == 9.99M);
+
+        Assert.IsTrue(products.Count > 0, "There must be products in the database to update");
+        Assert.IsTrue(rowsUpdated == products.Count, "BulkUpdate must succeed without writing store-generated timestamp columns");
+        Assert.IsTrue(newTotal == rowsUpdated, "The number of products with the new price must match the number of rows updated");
+    }
+    [TestMethod]
+    public void With_Complex_Type()
+    {
+        var dbContext = SetupDbContext(false);
+        var orders = new List<OrderWithComplexType>();
+        for (int i = 1; i <= 50; i++)
+        {
+            orders.Add(new OrderWithComplexType
+            {
+                Price = 1.57M,
+                ShipFrom = new Address { AddressLine1 = $"123 Main St, {i}", City = "Atlanta", State = "GA", PostalCode = "30303" },
+                ShipTo = new Address { AddressLine1 = $"456 Oak St, {i}", City = "Boston", State = "MA", PostalCode = "02108" }
+            });
+        }
+        dbContext.BulkInsert(orders);
+        var saved = dbContext.OrdersWithComplexType.OrderBy(o => o.Id).ToList();
+        foreach (var order in saved)
+        {
+            order.Price = 9.99M;
+            order.ShipTo.City = "Cambridge";
+            order.ShipTo.PostalCode = "02139";
+        }
+        int rowsUpdated = dbContext.BulkUpdate(saved);
+        var updated = dbContext.OrdersWithComplexType.OrderBy(o => o.Id).ToList();
+
+        Assert.IsTrue(rowsUpdated == saved.Count, "The number of rows updated must match the count of entities");
+        Assert.IsTrue(updated.All(o => o.Price == 9.99M && o.ShipTo.City == "Cambridge" && o.ShipTo.PostalCode == "02139"),
+            "Complex type columns must be updated independently of the other Address instance");
+        Assert.IsTrue(updated.All(o => o.ShipFrom.City == "Atlanta" && o.ShipFrom.PostalCode == "30303"),
+            "Unchanged complex type columns must keep their original values");
+    }
+    [TestMethod]
+    public void With_Options_IgnoreColumns_Renamed_Column()
+    {
+        var dbContext = SetupDbContext(false);
+        var products = new List<Product>();
+        for (int i = 0; i < 50; i++)
+        {
+            products.Add(new Product { Id = "upd-" + i, Price = 1.57M, StatusString = "Active" });
+        }
+        dbContext.BulkInsert(products);
+        var saved = dbContext.Products.ToList();
+        foreach (var product in saved)
+        {
+            product.Price = 9.99M;
+            product.StatusString = "Closed";
+        }
+        int rowsUpdated = dbContext.BulkUpdate(saved, options => { options.IgnoreColumns = o => new { o.StatusString }; });
+        int stillActive = dbContext.Products.Count(o => o.Price == 9.99M && o.StatusString == "Active");
+        int closed = dbContext.Products.Count(o => o.StatusString == "Closed");
+
+        Assert.IsTrue(rowsUpdated == saved.Count, "The number of rows updated must match the count of entities");
+        Assert.AreEqual(saved.Count, stillActive, "Price must be updated while StatusString is ignored");
+        Assert.AreEqual(0, closed, "StatusString must be ignored even though the store column is named Status");
     }
 }

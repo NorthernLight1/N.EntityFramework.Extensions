@@ -100,7 +100,7 @@ namespace N.EntityFramework.Extensions
             if (value is DateTime dt)
                 return "CAST('" + dt.ToString("yyyy-MM-ddTHH:mm:ss.fffffff") + "' AS DATETIME2)"; // Convert to ISO-8601
             if (value is DateTimeOffset dto)
-                return "'" + dto.ToString("yyyy-MM-ddTHH:mm:ss.fffffffzzzz") + "'"; // Convert to ISO-8601
+                return "CAST('" + dto.ToString("yyyy-MM-ddTHH:mm:ss.fffffffzzz") + "' AS DATETIMEOFFSET)"; // Convert to ISO-8601
             var valueType = value.GetType();
             if (valueType.IsEnum)
                 return Convert.ToString((int)value);
@@ -115,22 +115,34 @@ namespace N.EntityFramework.Extensions
             {
                 return new List<string>();
             }
-            else if (expression.Body is MemberExpression propertyExpression)
+            var body = expression.Body is UnaryExpression unaryExpression ? unaryExpression.Operand : expression.Body;
+            if (body is MemberExpression)
             {
-                return new List<string>() { propertyExpression.Member.Name };
+                return new List<string>() { GetMemberPath(body) };
             }
-            else if (expression.Body is NewExpression newExpression)
+            else if (body is NewExpression newExpression)
             {
-                return newExpression.Members.Select(o => o.Name).ToList();
-            }
-            else if ((expression.Body is UnaryExpression unaryExpression) && (unaryExpression.Operand.GetPrivateFieldValue("Member") is PropertyInfo propertyInfo))
-            {
-                return new List<string>() { propertyInfo.Name };
+                return newExpression.Arguments.Select((arg, i) =>
+                {
+                    var argument = arg is UnaryExpression unaryArg ? unaryArg.Operand : arg;
+                    string path = GetMemberPath(argument);
+                    return string.IsNullOrEmpty(path) && newExpression.Members != null ? newExpression.Members[i].Name : path;
+                }).ToList();
             }
             else
             {
                 throw new InvalidOperationException("GetObjectProperties() encountered an unsupported expression type");
             }
+        }
+        private static string GetMemberPath(Expression expression)
+        {
+            var parts = new List<string>();
+            while (expression is MemberExpression member)
+            {
+                parts.Insert(0, member.Member.Name);
+                expression = member.Expression;
+            }
+            return string.Join(".", parts);
         }
         internal static string ToSqlPredicate<T>(this Expression<T> expression, params string[] parameters)
         {
@@ -143,10 +155,12 @@ namespace N.EntityFramework.Extensions
                 i++;
             }
             stringBuilder.Replace("&&", "AND");
+            stringBuilder.Replace("||", "OR");
             stringBuilder.Replace("==", "=");
+            stringBuilder.Replace("!=", "<>");
             return stringBuilder.ToString();
         }
-        internal static string ToSqlUpdateSetExpression<T>(this Expression<T> expression, string tableName)
+        internal static string ToSqlUpdateSetExpression<T>(this Expression<T> expression, string tableName, TableMapping tableMapping = null)
         {
             List<string> setValues = new List<string>();
             var memberInitExpression = expression.Body as MemberInitExpression;
@@ -156,7 +170,8 @@ namespace N.EntityFramework.Extensions
             {
                 string expValue = GetExpressionValueAsString(binding);
                 expValue = ReplaceOutsideSqlStringLiterals(expValue, oldPrefix, newPrefix);
-                setValues.Add(string.Format("{0}.[{1}]={2}", tableName, binding.Member.Name, expValue));
+                string columnName = tableMapping != null ? tableMapping.GetStoreColumnName(binding.Member.Name) : binding.Member.Name;
+                setValues.Add(string.Format("{0}.[{1}]={2}", tableName, columnName, expValue));
             }
             return string.Join(",", setValues);
         }

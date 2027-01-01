@@ -31,12 +31,14 @@ public class DbContextExtensionsBase
         dbContext.ProductsWithCustomSchema.Truncate();
         dbContext.ProductsWithComplexKey.Truncate();
         dbContext.ProductsWithTrigger.Truncate();
+        dbContext.OrdersWithComplexType.Truncate();
         dbContext.Database.ClearTable("TphPeople");
         dbContext.Database.ClearTable("TpcCustomer");
         dbContext.Database.ClearTable("TpcVendor");
         dbContext.Database.DropTable("OrdersUnderTen", true);
         dbContext.Database.DropTable("OrdersLast30Days", true);
         dbContext.Database.DropTable("top.ProductsUnderTen", true);
+        dbContext.Database.DropTable("ProductsStatusCopy", true);
         if (populateData)
         {
             if (mode == PopulateDataMode.Normal)
