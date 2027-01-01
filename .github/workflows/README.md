@@ -25,8 +25,12 @@ Runs on push/PR to `master`: build and test.
   - **.nupkg** attached
 
 ### Required setup
-- **Repository secret:** `NUGET_API_KEY`  
-  Create an API key at [NuGet.org → Account → API Keys](https://www.nuget.org/account/apikeys), then add it in **Settings → Secrets and variables → Actions**.
+- **NuGet Trusted Publishing** (no API key): on [nuget.org → Trusted Publishing](https://www.nuget.org/account), add a policy for this repo:
+  - Repository owner: `NorthernLight1`
+  - Repository: `N.EntityFramework.Extensions`
+  - Workflow file: `release.yml` (filename only, no `.github/workflows/` path)
+  - Environment: leave empty unless you add one to this workflow
+- **Optional repository variable:** `NUGET_USER` (nuget.org profile name, not email). Defaults to `NorthernLight1` if unset.
 - `GITHUB_TOKEN` is provided automatically; no extra setup for creating the release/tag.
 
 ### Before running
